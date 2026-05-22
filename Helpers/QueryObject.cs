@@ -4,8 +4,8 @@ namespace MyApi.Helpers
     {
 
 
-        public string? CompanyName { get; set; }
-        public string? Symbol { get; set; }
+        public string? ProductName { get; set; }
+
         public string? SortBy { get; set; }
         public bool SortDescending { get; set; } = false;
         public int Page { get; set; } = 1;

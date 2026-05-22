@@ -1,105 +1,40 @@
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
-using System.Text;
 using MyApi.Data;
 using MyApi.Models;
-using MyApi.Interfaces;
-using MyApi.Repository;
-using MyApi.Service;
-using Hangfire;
-using Microsoft.AspNetCore.Identity;
+using MyApi.Repositories.Interfaces;
+using MyApi.Repositories.Implementations;
+using MyApi.Services.Interfaces;
+using MyApi.Services.Implementations;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // ================= Controllers =================
 builder.Services.AddControllers();
 
-// ================= DB =================
+// ================= DB Context =================
 builder.Services.AddDbContext<ApplicationContextDB>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection"))
 );
 
-// ================= Identity =================
-builder.Services.AddIdentity<User, IdentityRole>()
-    .AddEntityFrameworkStores<ApplicationContextDB>()
-    .AddDefaultTokenProviders();
+// ================= Dependency Injection (DI) =================
+// Repositories
+builder.Services.AddScoped<IProductRepository, ProductRepository>();
+builder.Services.AddScoped<ISaleRepository, SaleRepository>();
 
-// ================= JWT =================
-builder.Services.AddAuthentication(options =>
-{
-    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
-    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
-    options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
-})
-.AddJwtBearer(options =>
-{
-    options.RequireHttpsMetadata = false;
-    options.SaveToken = true;
-
-    options.TokenValidationParameters = new TokenValidationParameters
-    {
-        ValidateIssuer = true,
-        ValidateAudience = true,
-        ValidateLifetime = true,
-        ValidateIssuerSigningKey = true,
-
-        ValidIssuer = builder.Configuration["Jwt:Issuer"],
-        ValidAudience = builder.Configuration["Jwt:Audience"],
-
-        IssuerSigningKey = new SymmetricSecurityKey(
-            Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"])
-        ),
-
-        ClockSkew = TimeSpan.Zero
-    };
-});
-builder.Services.AddAuthorization();
-
-// ================= DI =================
-builder.Services.AddScoped<IStockRepository, StockRepository>();
-builder.Services.AddScoped<ICommentRepository, CommentRepository>();
-builder.Services.AddScoped<ITokenService, TokenService>();
-
-// ================= Hangfire =================
-builder.Services.AddHangfire(config =>
-    config.UseSqlServerStorage(builder.Configuration.GetConnectionString("DefaultConnection"))
-);
-
-builder.Services.AddHangfireServer();
+// Services
+builder.Services.AddScoped<IProductService, ProductService>();
+builder.Services.AddScoped<ISalesService, SalesService>();
 
 // ================= Swagger =================
+builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo
     {
-        Title = "My API",
-        Version = "v1"
-    });
-
-    c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
-    {
-        Name = "Authorization",
-        Type = SecuritySchemeType.Http,
-        Scheme = "Bearer",
-        BearerFormat = "JWT",
-        In = ParameterLocation.Header
-    });
-
-    c.AddSecurityRequirement(new OpenApiSecurityRequirement
-    {
-        {
-            new OpenApiSecurityScheme
-            {
-                Reference = new OpenApiReference
-                {
-                    Type = ReferenceType.SecurityScheme,
-                    Id = "Bearer"
-                }
-            },
-            new string[] {}
-        }
+        Title = "POS (Point of Sale) API",
+        Version = "v1",
+        Description = "ASP.NET Core Web API لتعليم هندسة البرمجيات النظيفة (Clean Architecture)"
     });
 });
 
@@ -109,17 +44,45 @@ var app = builder.Build();
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
-    app.UseSwaggerUI();
+    app.UseSwaggerUI(c =>
+    {
+        c.SwaggerEndpoint("/swagger/v1/swagger.json", "POS API v1");
+    });
 }
 
 app.UseHttpsRedirection();
 
-app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
 
-// ================= Hangfire Dashboard =================
-app.UseHangfireDashboard();
+// ================= Seed Database =================
+using (var scope = app.Services.CreateScope())
+{
+    var services = scope.ServiceProvider;
+    try
+    {
+        var context = services.GetRequiredService<ApplicationContextDB>();
+        // إنشاء قاعدة البيانات والجداول تلقائياً في حال عدم وجودها
+        context.Database.EnsureCreated();
 
-app.Run();
+        // بذر منتجات أولية تجريبية إذا كانت قاعدة البيانات فارغة
+        if (!context.Products.Any())
+        {
+            context.Products.AddRange(
+                new Product { Name = "شاشة كمبيوتر 24 بوصة", Price = 450.00m, Stock = 15 },
+                new Product { Name = "ماوس لاسلكي", Price = 45.50m, Stock = 50 },
+                new Product { Name = "لوحة مفاتيح ميكانيكية", Price = 120.00m, Stock = 25 },
+                new Product { Name = "سماعة رأس لاسلكية", Price = 180.00m, Stock = 30 }
+            );
+            context.SaveChanges();
+        }
+    }
+    catch (Exception ex)
+    {
+        var logger = services.GetRequiredService<ILogger<Program>>();
+        logger.LogError(ex, "حدث خطأ أثناء تهيئة قاعدة البيانات وبذر البيانات.");
+    }
+}
+
+app.Run();
